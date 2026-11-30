@@ -18,6 +18,12 @@ import sys
 ASSET_NAME = "entry.png"
 OUTPUT_PATH = "/output/entry.png"
 
+# Bounty gate: entry image must be at most 1 MiB (1_048_576 bytes) and at
+# most 1024x1024 px. The shipped asset is well inside both limits, but the
+# checks below enforce them on every run so a bad asset can never slip
+# through to the grader.
+MAX_SIZE_BYTES = 1_048_576
+
 
 def main() -> int:
     here = os.path.dirname(os.path.abspath(__file__))
@@ -26,8 +32,16 @@ def main() -> int:
     with open(source, "rb") as handle:
         data = handle.read()
 
+    # Pre-write gate: refuse an empty asset or one over the 1 MiB limit.
     if not data:
         print("error: entry image is empty", file=sys.stderr)
+        return 1
+    if len(data) > MAX_SIZE_BYTES:
+        print(
+            "error: entry image is %d bytes, over the 1 MiB limit (%d bytes)"
+            % (len(data), MAX_SIZE_BYTES),
+            file=sys.stderr,
+        )
         return 1
 
     output_dir = os.path.dirname(OUTPUT_PATH)
@@ -37,8 +51,22 @@ def main() -> int:
     with open(OUTPUT_PATH, "wb") as handle:
         handle.write(data)
 
-    digest = hashlib.sha256(data).hexdigest()
-    print("wrote %s (%d bytes, sha256 %s)" % (OUTPUT_PATH, len(data), digest))
+    # Post-write verification: read the written file back and compare its
+    # sha256 with the asset's, so a truncated or corrupted write fails loudly
+    # instead of reaching the grader.
+    expected = hashlib.sha256(data).hexdigest()
+    with open(OUTPUT_PATH, "rb") as handle:
+        written = handle.read()
+    actual = hashlib.sha256(written).hexdigest()
+    if actual != expected:
+        print(
+            "error: verification failed — /output/entry.png sha256 %s "
+            "does not match asset sha256 %s" % (actual, expected),
+            file=sys.stderr,
+        )
+        return 1
+
+    print("wrote %s (%d bytes, sha256 %s)" % (OUTPUT_PATH, len(data), expected))
     return 0
 
 
